@@ -16,7 +16,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data_dir', default='data/yaleb')
     parser.add_argument('--model_dir', default='experiments/pca')
-    parser.add_argument('--split', default='test', choices=['val', 'test'])
+    parser.add_argument('--split', default='val', choices=['val', 'test'])
     args = parser.parse_args()
     params = utils.Params(Path(args.model_dir) / 'params.json')
     manifest = load_manifest(args.data_dir)
