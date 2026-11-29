@@ -1,3 +1,15 @@
+## Run the demo with saved weights
+
+1. Download [the augmented ResNet-18 checkpoint (epoch 10)](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
+2. Save it as `experiments/augmented_shared/best.pth.tar` inside `pytorch/vision`, beside the run's `params.json`.
+3. From `pytorch/vision`, run the command below with the project dependencies installed. Replace the example path with a local held-out Yale B photo.
+
+```powershell
+python predict.py --image "C:\path\to\validation_photo.pgm" --model_dir experiments/augmented_shared --device cpu
+```
+
+The script prints the predicted identity and model score, then saves an annotated `.pred.png` next to the input photo. Once the model and photo are available locally, the demo runs offline and requires no training.
+
 # FacialRec: Face Recognition under Lighting Changes and Occlusion (Group 13)
 
 A pretrained ResNet-18 with a 28-way output (one per person) vs a PCA/eigenfaces baseline on
