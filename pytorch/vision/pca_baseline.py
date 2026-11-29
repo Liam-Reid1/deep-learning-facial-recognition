@@ -1,4 +1,5 @@
 """Eigenfaces baseline (PCA + 1-nearest-neighbour) on the same split, scored under the same conditions."""
+import joblib
 import argparse
 from pathlib import Path
 import numpy as np
@@ -84,6 +85,8 @@ def main():
     parser.add_argument('--split', default='val', choices=['val', 'test'])
     parser.add_argument('--learning-curve', action='store_true',
                         help='Plot clean validation accuracy versus training set size')
+    parser.add_argument('--save-model', action='store_true',
+                        help='Save the fitted PCA baseline for single-image inference')
     args = parser.parse_args()
     if args.learning_curve and args.split != 'val':
         parser.error('--learning-curve uses validation only')
@@ -96,6 +99,16 @@ def main():
                                  manifest.get('split_sha256'))
         return
     pca, knn = fit_baseline(train.images, train.labels, params)
+    if args.save_model:
+        model_path = Path(args.model_dir) / 'pca_model.joblib'
+        joblib.dump({
+            'pca': pca,
+            'knn': knn,
+            'classes': train.classes,
+            'image_width': params.image_width,
+            'image_height': params.image_height,
+        }, model_path, compress=3)
+        print(f'Saved PCA model to {model_path}')
     print(f'PCA {params.n_components} components, explained variance {pca.explained_variance_ratio_.sum():.3f}')
     preds = {
         name: rank_identities(knn, pca.transform(flat(target.images, transform)),

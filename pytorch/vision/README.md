@@ -1,14 +1,3 @@
-## Run the demo with saved weights
-
-1. Download [the augmented ResNet-18 checkpoint (epoch 10)](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
-2. Save it as `experiments/augmented_shared/best.pth.tar` inside `pytorch/vision`, beside the run's `params.json`.
-3. From `pytorch/vision`, run the command below with the project dependencies installed. Replace the example path with a local held-out Yale B photo.
-
-```powershell
-python predict.py --image "C:\path\to\validation_photo.pgm" --model_dir experiments/augmented_shared --device cpu
-```
-
-The script prints the predicted identity and model score, then saves an annotated `.pred.png` next to the input photo. Once the model and photo are available locally, the demo runs offline and requires no training.
 
 # FacialRec: Face Recognition under Lighting Changes and Occlusion (Group 13)
 
@@ -30,6 +19,48 @@ python -c "import torch, torchvision, sklearn; print('Imports OK')"
 
 For GPU training, use a PyTorch and torchvision installation that matches your GPU
 environment. Add `--device cpu` to the ResNet commands to explicitly run on CPU.
+
+## Run the demo with saved weights
+
+1. Download [the augmented ResNet-18 checkpoint (epoch 10)](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
+2. Save it as `experiments/augmented_shared/best.pth.tar` inside `pytorch/vision`, beside the run's `params.json`.
+3. From `pytorch/vision`, run the command below with the project dependencies installed. Replace the example path with a local held-out Yale B photo.
+
+```powershell
+python predict.py --image "C:\path\to\validation_photo.pgm" --model_dir experiments/augmented_shared --device cpu
+```
+
+The script prints the predicted identity and model score, then saves an annotated `.pred.png` next to the input photo. Once the model and photo are available locally, the demo runs offline and requires no training.
+## Run the PCA baseline on one photo
+
+Download the fitted PCA model and save it as `experiments/pca/pca_model.joblib`
+inside `pytorch/vision`. Load only the `.joblib` file provided by the project team.
+
+From `pytorch/vision`, run the command below with the project dependencies installed.
+Replace the example path with a local held-out Yale B photo.
+
+```powershell
+python predict_pca.py --image "C:\path\to\validation_photo.pgm" --model experiments/pca/pca_model.joblib
+```
+
+The command prints the predicted identity. It uses the saved PCA transform and
+nearest-neighbour classifier, so it runs offline on CPU without fitting again.
+
+To verify the result, use a validation photo and compare the predicted identity
+with the `predicted_identity` in the matching `clean` row of
+`experiments/pca/predictions_val.csv`.
+
+### Recreate the fitted PCA model
+
+With the shared split manifest at `data/yaleb/split_manifest.json`, run:
+
+```powershell
+python pca_baseline.py --data_dir data/yaleb --model_dir experiments/pca --split val --save-model
+```
+
+This fits PCA and the nearest-neighbour classifier on the training photos, evaluates
+them on the validation photos, and writes `experiments/pca/pca_model.joblib`.
+Keep the fitted model file outside Git. 
 
 ## Optional synthetic smoke test
 
