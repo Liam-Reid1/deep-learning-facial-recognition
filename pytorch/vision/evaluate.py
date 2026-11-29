@@ -7,16 +7,17 @@ confusion_clean_<split>.png, and learning_curve.png.
 """
 import argparse
 import ast
+import csv
 import json
 from pathlib import Path
 import re
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import ConfusionMatrixDisplay
+from sklearn.metrics import ConfusionMatrixDisplay, f1_score
 import torch
 import utils
 from model.net import Net, loss_fn
-from model.data_loader import fetch_dataloader, make_transform, CONDITIONS
+from model.data_loader import fetch_dataloader, load_manifest, make_transform, CONDITIONS
 
 SUBSET_BOUNDS = [12, 25, 50, 77]  # Lee/Ho/Kriegman 2005 lighting subsets 1-5 (degrees off camera axis)
 
@@ -28,7 +29,12 @@ def subset(angle):
 @torch.no_grad()
 def predictions(model, loader, device):
     model.eval()
-    return np.concatenate([model(x.to(device)).argmax(1).cpu().numpy() for x, _ in loader])
+    ranks = []
+    for images, _ in loader:
+        logits = model(images.to(device))
+        # Stable sorting keeps the same first choice as argmax when logits tie.
+        ranks.append(logits.argsort(dim=1, descending=True, stable=True)[:, :3].cpu().numpy())
+    return np.concatenate(ranks)
 
 
 def _find_log_file(model_dir):
@@ -45,10 +51,20 @@ def _find_log_file(model_dir):
 
 
 def _load_history_records(model_dir):
-    """Load epoch metrics from JSON history or .log files (ignoring download/progress lines)."""
+    """Read the training CSV, with JSON and log fallbacks for older runs."""
     out = Path(model_dir)
 
-    # 1. Check JSON / JSONL history files if present
+    history_csv = out / "history.csv"
+    if history_csv.is_file():
+        with history_csv.open(encoding="utf-8", newline="") as handle:
+            records = [
+                {key: float(value) for key, value in row.items()}
+                for row in csv.DictReader(handle)
+            ]
+        if records:
+            return records
+
+    # Older runs may have JSON history instead.
     for fname in ["history.jsonl", "history.json", "train_history.jsonl", "train_history.json"]:
         path = out / fname
         if path.exists() and path.stat().st_size > 0:
@@ -59,7 +75,7 @@ def _load_history_records(model_dir):
             except json.JSONDecodeError:
                 return [json.loads(line) for line in text.splitlines() if line.strip()]
 
-    # 2. Parse .log file (e.g., runs/base.log or runs/aug.log)
+    # Fall back to logs from the original training scripts.
     log_path = _find_log_file(model_dir)
     if log_path is None:
         return None
@@ -158,23 +174,39 @@ def plot_learning_curve(model_dir, selected_epoch=None):
     print(f"wrote learning_curve.png in {out}")
 
 
-def report(preds, labels, records, classes, out, split):
+def report(preds, labels, records, classes, out, split, *, source):
     """Accuracy overall / per lighting subset / per pose / per person, plus plots."""
     out.mkdir(parents=True, exist_ok=True)
     y = np.asarray(labels)
     sub = np.array([subset(r["angle"]) for r in records])
     pose = np.array([r["pose"] for r in records])
     res = {}
+    rows = []
+    image_ids = [Path(record["path"]).relative_to(source).as_posix() for record in records]
+    group_counts = {int(group): int((sub == group).sum()) for group in np.unique(sub)}
 
     plt.figure(figsize=(7, 4))
     for c, p in preds.items():
-        ok = np.asarray(p) == y
+        top1 = p[:, 0]
+        ok = top1 == y
+        group_accuracy = {group: float(ok[sub == group].mean()) for group in group_counts}
+        worst_group = min(group_accuracy, key=group_accuracy.get)
         res[c] = {
-            "accuracy": ok.mean(),
-            "by_lighting_subset": {int(s): ok[sub == s].mean() for s in np.unique(sub)},
+            "accuracy": float(ok.mean()),
+            "top3_accuracy": float((p == y[:, None]).any(axis=1).mean()),
+            "top_k": p.shape[1],
+            "macro_f1": f1_score(y, top1, labels=range(len(classes)), average="macro", zero_division=0),
+            "worst_lighting_subset_accuracy": group_accuracy[worst_group],
+            "worst_lighting_subset": worst_group,
+            "lighting_subset_counts": group_counts,
+            "by_lighting_subset": group_accuracy,
             "by_pose": {int(s): ok[pose == s].mean() for s in np.unique(pose)},
             "by_subject": {classes[k]: ok[y == k].mean() for k in np.unique(y)},
         }
+        rows.extend(
+            (split, c, image_id, classes[actual], classes[guess], int(correct), int(group), int(view))
+            for image_id, actual, guess, correct, group, view in zip(image_ids, y, top1, ok, sub, pose)
+        )
         xs = sorted(res[c]["by_lighting_subset"])
         plt.plot(xs, [res[c]["by_lighting_subset"][s] for s in xs], marker="o", label=c)
         print(f"{c:14s} acc {ok.mean():.4f}")
@@ -190,7 +222,7 @@ def report(preds, labels, records, classes, out, split):
     fig, ax = plt.subplots(figsize=(10, 10))
     ConfusionMatrixDisplay.from_predictions(
         y,
-        np.asarray(preds["clean"]),
+        preds["clean"][:, 0],
         labels=range(len(classes)),
         display_labels=classes,
         ax=ax,
@@ -207,6 +239,13 @@ def report(preds, labels, records, classes, out, split):
         f"wrote robustness_{split}.json, accuracy_vs_illumination_{split}.png, "
         f"confusion_clean_{split}.png in {out}"
     )
+    predictions_path = out / f"predictions_{split}.csv"
+    with predictions_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["split", "condition", "image_id", "true_identity", "predicted_identity",
+                         "correct", "lighting_subset", "pose"])
+        writer.writerows(rows)
+    print(f"wrote {predictions_path}")
     return res
 
 
@@ -215,10 +254,12 @@ def main():
     parser.add_argument("--data_dir", default="data/yaleb")
     parser.add_argument("--model_dir", default="experiments/base_model")
     parser.add_argument("--restore_file", default="best", choices=["best", "last"])
-    parser.add_argument("--split", default="test", choices=["val", "test"])
+    parser.add_argument("--split", default="val", choices=["val", "test"])
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
     checkpoint = Path(args.model_dir) / (args.restore_file + ".pth.tar")
+    if not checkpoint.is_file():
+        parser.error(f"Checkpoint missing: {checkpoint}. Train this run or place its saved checkpoint there.")
     state = torch.load(checkpoint, map_location="cpu", weights_only=True)
 
     params = utils.Params(Path(args.model_dir) / "params.json")
@@ -228,6 +269,8 @@ def main():
     utils.seed_everything(params.seed)
     loaders = fetch_dataloader([args.split], args.data_dir, params)
     batches = loaders[args.split]
+    if batches.dataset.classes != params.classes:
+        parser.error("The dataset identity list differs from the checkpoint. Use the dataset for this trained run.")
     model = Net(params).to(params.device)
     model.load_state_dict(state["state_dict"])
 
@@ -241,7 +284,9 @@ def main():
     for name in CONDITIONS:
         dataset.transform = make_transform(params, condition=name)
         preds[name] = predictions(model, batches, params.device)
-    report(preds, dataset.labels, dataset.records, dataset.classes, Path(args.model_dir), args.split)
+    source = load_manifest(args.data_dir)["source"]
+    report(preds, dataset.labels, dataset.records, dataset.classes, Path(args.model_dir),
+           args.split, source=source)
     plot_learning_curve(args.model_dir, selected_epoch=state.get("epoch"))
 
 

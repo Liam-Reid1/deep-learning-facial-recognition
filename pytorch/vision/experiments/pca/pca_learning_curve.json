@@ -1,0 +1,30 @@
+{
+  "split": "val",
+  "condition": "clean",
+  "split_sha256": "36c17b851c6bb7fe4fc0a54be6863f11947a588fd1f3685c30bc666f859be560",
+  "validation_images": 2419,
+  "seed": 4110,
+  "n_components": 150,
+  "points": [
+    {
+      "training_images": 1128,
+      "validation_accuracy": 0.45845390657296403
+    },
+    {
+      "training_images": 2822,
+      "validation_accuracy": 0.597354278627532
+    },
+    {
+      "training_images": 5644,
+      "validation_accuracy": 0.7143447705663497
+    },
+    {
+      "training_images": 8466,
+      "validation_accuracy": 0.756924348904506
+    },
+    {
+      "training_images": 11289,
+      "validation_accuracy": 0.7895824720959074
+    }
+  ]
+}

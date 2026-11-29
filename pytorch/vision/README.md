@@ -3,20 +3,36 @@
 A pretrained ResNet-18 with a 28-way output (one per person) vs a PCA/eigenfaces baseline on
 Extended Yale B (Cropped, Full). Research question: does targeted augmentation (random brightness
 + rectangle occlusion) improve recognition under hard conditions without hurting clean accuracy?
-Run all commands from `pytorch/vision` after installing the root requirements.
+Open a terminal in the repository root and run `cd pytorch/vision`. Use that
+folder for all commands below.
 
-## Try the code without a download
+## Install Python dependencies
+
+For a CPU run, install PyTorch and torchvision together, then install the other dependencies:
+
+```bash
+python -m pip install torch torchvision
+python -m pip install scikit-learn matplotlib pillow numpy kagglehub
+python -c "import torch, torchvision, sklearn; print('Imports OK')"
+```
+
+For GPU training, use a PyTorch and torchvision installation that matches your GPU
+environment. Add `--device cpu` to the ResNet commands to explicitly run on CPU.
+
+## Optional synthetic smoke test
 
 ```bash
 python make_toy_dataset.py --output_dir data/toy_raw
 python build_dataset.py --data_dir data/toy_raw --output_dir data/toy
-python train.py --data_dir data/toy --model_dir experiments/base_model --device cpu
-python evaluate.py --data_dir data/toy --model_dir experiments/base_model --split val --device cpu
-python predict.py --image data/toy_raw/yaleB11/yaleB11_P00A-000E+00.pgm --model_dir experiments/base_model --device cpu
+python train.py --data_dir data/toy --model_dir data/toy_run --device cpu
+python evaluate.py --data_dir data/toy --model_dir data/toy_run --split val --device cpu
+python predict.py --image data/toy_raw/yaleB11/yaleB11_P00A-000E+00.pgm --model_dir data/toy_run --device cpu
 ```
 
-The toy images are synthetic squares (3 fake people) for checking the pipeline only. Delete
-`experiments/base_model` outputs (or use `--overwrite`) before training on the real data.
+Before running the commands, create the folder `data/toy_run` and copy
+`experiments/toy/params.json` into it. The toy configuration runs one epoch
+without downloading pretrained weights. Its images are synthetic squares for
+checking setup. Project experiments use Extended Yale B.
 
 ## Prepare Extended Yale B
 
@@ -30,16 +46,36 @@ unreadable files, duplicates; the 252 `_Ambient` images have no light direction 
 and writes `data/yaleb/split_manifest.json`: a reproducible 70/15/15 split stratified by person,
 so every identity appears in train, val and test. Images are not copied.
 
-## Run experiments
+## Compare the models on validation
+
+Build the manifest once and pass its folder to every command. If you already
+created `data/yaleb/split_manifest.json`, reuse it. Paths inside this manifest
+point to the raw images on the machine where you built it.
 
 ```bash
-python pca_baseline.py                                     # baseline -> experiments/pca
-python train.py --model_dir experiments/base_model         # ResNet-18, no augmentation
-python train.py --model_dir experiments/augmented          # ResNet-18 + targeted augmentation
-python synthesize_results.py --parent_dir experiments      # validation summary
-python evaluate.py --model_dir experiments/base_model --split test
-python evaluate.py --model_dir experiments/augmented --split test
-python predict.py --image some_face.pgm --model_dir experiments/augmented
+python pca_baseline.py --data_dir data/yaleb --model_dir experiments/pca --split val
+python train.py --data_dir data/yaleb --model_dir experiments/base_model
+python train.py --data_dir data/yaleb --model_dir experiments/augmented
+python evaluate.py --data_dir data/yaleb --model_dir experiments/base_model --split val
+python evaluate.py --data_dir data/yaleb --model_dir experiments/augmented --split val
+```
+
+If you already have a ResNet checkpoint from the same data split, place its
+`best.pth.tar` in the matching experiment directory and use the evaluation
+command directly. To keep an earlier run intact, create a fresh experiment folder
+with a copy of its `params.json` and use that folder as `--model_dir`.
+
+For each variant, open `robustness_val.json` in its experiment folder. ResNet
+also produces `learning_curve.png` from the training history.
+`python synthesize_results.py --parent_dir experiments` summarizes the ResNet
+checkpoint metrics on original validation images.
+
+After selecting the final model using validation, run its evaluation command with
+`--split test`. For single-image ResNet inference, use the run folder containing
+your saved checkpoint:
+
+```bash
+python predict.py --image path/to/held_out_face.pgm --model_dir experiments/augmented --device cpu
 ```
 
 `evaluate.py` and `pca_baseline.py` score six fixed conditions (`clean`, `dark`, `bright`,
