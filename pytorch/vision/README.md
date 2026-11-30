@@ -1,139 +1,232 @@
+# FacialRec — Face Recognition under Lighting Changes and Occlusion
 
-# FacialRec: Face Recognition under Lighting Changes and Occlusion (Group 13)
+ARTE 4110U · Group 13
 
-A pretrained ResNet-18 with a 28-way output (one per person) vs a PCA/eigenfaces baseline on
-Extended Yale B (Cropped, Full). Research question: does targeted augmentation (random brightness
-+ rectangle occlusion) improve recognition under hard conditions without hurting clean accuracy?
-Open a terminal in the repository root and run `cd pytorch/vision`. Use that
-folder for all commands below.
+FacialRec compares PCA with 1-nearest-neighbour classification against a pretrained
+ResNet-18 fine-tuned to recognize 28 known identities in cropped Extended Yale B
+images. The project asks whether training with randomized brightness and rectangular
+erasing improves recognition under difficult lighting or partial occlusion while
+keeping accuracy high on the original images.
 
-## Install Python dependencies
+## 1. Set up the environment
 
-For a CPU run, install PyTorch and torchvision together, then install the other dependencies:
+Open PowerShell in the repository root and enter the vision folder:
 
-```bash
+```powershell
+cd .\pytorch\vision
+```
+
+Run all remaining commands from this folder. Install the dependencies in your
+preferred Python environment:
+
+```powershell
 python -m pip install torch torchvision
-python -m pip install scikit-learn matplotlib pillow numpy kagglehub
-python -c "import torch, torchvision, sklearn; print('Imports OK')"
+python -m pip install scikit-learn matplotlib pillow numpy kagglehub joblib
+python -c "import torch, torchvision, sklearn, PIL, matplotlib, kagglehub, joblib; print('Imports OK')"
 ```
 
-For GPU training, use a PyTorch and torchvision installation that matches your GPU
-environment. Add `--device cpu` to the ResNet commands to explicitly run on CPU.
+The demo runs on CPU. For GPU training, install a CUDA-enabled PyTorch and
+torchvision build compatible with your machine, then use `--device cuda`.
 
-## Run the demo with saved weights
+If you use a virtual environment, activate it first or replace `python` in the
+commands with the path to its Python executable.
 
-1. Download [the augmented ResNet-18 checkpoint (epoch 10)](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
-2. Save it as `experiments/augmented_shared/best.pth.tar` inside `pytorch/vision`, beside the run's `params.json`.
-3. From `pytorch/vision`, run the command below with the project dependencies installed. Replace the example path with a local held-out Yale B photo.
+## 2. Prepare Extended Yale B
+
+Download the dataset and generate the split manifest:
 
 ```powershell
-python predict.py --image "C:\path\to\validation_photo.pgm" --model_dir experiments/augmented_shared --device cpu
+python build_dataset.py --output_dir data/yaleb
 ```
 
-The script prints the predicted identity and model score, then saves an annotated `.pred.png` next to the input photo. Once the model and photo are available locally, the demo runs offline and requires no training.
-## Run the PCA baseline on one photo
-
-Download the fitted PCA model and save it as `experiments/pca/pca_model.joblib`
-inside `pytorch/vision`. Load only the `.joblib` file provided by the project team.
-
-From `pytorch/vision`, run the command below with the project dependencies installed.
-Replace the example path with a local held-out Yale B photo.
+The script uses KaggleHub to download or reuse a cached copy. If you already have
+the raw dataset, pass its folder instead:
 
 ```powershell
-python predict_pca.py --image "C:\path\to\validation_photo.pgm" --model experiments/pca/pca_model.joblib
+python build_dataset.py --data_dir "C:\path\to\raw_yaleb" --output_dir data/yaleb
 ```
 
-The command prints the predicted identity. It uses the saved PCA transform and
-nearest-neighbour classifier, so it runs offline on CPU without fitting again.
+Run one of these commands. If `data/yaleb/split_manifest.json` already exists and
+was generated on your machine, reuse it. Its image paths point to your local copy
+of the dataset.
 
-To verify the result, use a validation photo and compare the predicted identity
-with the `predicted_identity` in the matching `clean` row of
-`experiments/pca/predictions_val.csv`.
+The manifest records a reproducible 70/15/15 image split stratified by identity.
+All 28 identities are represented in training, validation, and test. The reported
+split contains 11,289 training, 2,419 validation, and 2,420 test images.
 
-### Recreate the fitted PCA model
+## 3. Run the demo with saved models
 
-With the shared split manifest at `data/yaleb/split_manifest.json`, run:
+### Select a validation photo
+
+After preparing the dataset, run the following in PowerShell:
+
+```powershell
+$manifest = Get-Content .\data\yaleb\split_manifest.json -Raw | ConvertFrom-Json
+$sample = $manifest.splits.val[0]
+Write-Host "Expected identity: $($sample.subject)"
+```
+
+The manifest supplies the image path automatically. Keep using the same terminal
+so `$sample` is available for both demos.
+
+### Augmented ResNet-18
+
+1. Download the [selected augmented ResNet-18 checkpoint from epoch 10](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
+2. Save it as `experiments/augmented_shared/best.pth.tar`, beside the run's
+   `params.json`.
+3. Run single-image inference and open the annotated result:
+
+```powershell
+$result = python predict.py --image "$($sample.path)" --model_dir experiments/augmented_shared --device cpu | ConvertFrom-Json
+$result | Format-List identity, probability, labelled_image
+Write-Host "Expected: $($sample.subject) | Predicted: $($result.identity) | Match: $($result.identity -eq $sample.subject)"
+Invoke-Item -LiteralPath $result.labelled_image
+```
+
+The script saves an annotated `.pred.png` beside the input photo. The displayed
+probability is the model's score for that prediction. Once the photo and checkpoint
+are available locally, inference runs offline without retraining.
+
+### PCA baseline
+
+Download the fitted PCA baseline from **INSERT PCA MODEL DOWNLOAD LINK HERE** and
+save it as `experiments/pca/pca_model.joblib`. Load the `.joblib` file supplied by
+the project team.
+
+```powershell
+python predict_pca.py --image "$($sample.path)" --model experiments/pca/pca_model.joblib
+```
+
+This prints the identity predicted by the saved PCA transform and
+nearest-neighbour classifier. It runs offline on CPU without fitting again.
+To verify the saved model against the evaluation, compare its prediction with
+`predicted_identity` in the matching `clean` row of
+`experiments/pca/predictions_val.csv` if you have generated that file.
+
+## 4. Reproduce the validation experiments
+
+Use the same `data/yaleb/split_manifest.json` for PCA and both ResNet variants.
+
+### Fit PCA and evaluate on validation
 
 ```powershell
 python pca_baseline.py --data_dir data/yaleb --model_dir experiments/pca --split val --save-model
 ```
 
-This fits PCA and the nearest-neighbour classifier on the training photos, evaluates
-them on the validation photos, and writes `experiments/pca/pca_model.joblib`.
-Keep the fitted model file outside Git. 
+This fits the 150-component PCA transform and 1-nearest-neighbour classifier on
+the training images, scores the validation images, and writes
+`experiments/pca/pca_model.joblib`.
 
-## Optional synthetic smoke test
+Generate the PCA learning curve with:
 
-```bash
+```powershell
+python pca_baseline.py --data_dir data/yaleb --model_dir experiments/pca --split val --learning-curve
+```
+
+The curve measures validation accuracy as the training-set size increases while
+keeping the validation images and PCA component count fixed. The command saves
+`pca_learning_curve.png` and `pca_learning_curve.json`.
+
+### Train and evaluate both ResNet variants
+
+Create fresh run directories using the configurations for the reported runs.
+If these reproduction folders already contain a run, choose new folder names.
+
+```powershell
+New-Item -ItemType Directory -Path .\experiments\repro_base, .\experiments\repro_augmented
+Copy-Item .\experiments\base_model_shared\params.json .\experiments\repro_base\params.json
+Copy-Item .\experiments\augmented_shared\params.json .\experiments\repro_augmented\params.json
+
+python train.py --data_dir data/yaleb --model_dir experiments/repro_base
+python train.py --data_dir data/yaleb --model_dir experiments/repro_augmented
+
+python evaluate.py --data_dir data/yaleb --model_dir experiments/repro_base --restore_file best --split val
+python evaluate.py --data_dir data/yaleb --model_dir experiments/repro_augmented --restore_file best --split val
+```
+
+Training saves the best checkpoint and epoch history in each run directory. The
+controlled comparison uses the two ResNet runs to measure the effect of the
+combined brightness-and-erasing augmentation. PCA provides the classical baseline.
+
+| Reported run | Evidence directory |
+| --- | --- |
+| PCA + 1-nearest neighbour | `experiments/pca` |
+| ResNet-18 without augmentation | `experiments/base_model_shared` |
+| ResNet-18 with augmentation | `experiments/augmented_shared` |
+
+### Read the evaluation outputs
+
+The evaluators score six conditions: `clean`, `dark`, `bright`, `occ_eyes`,
+`occ_mouth`, and `occ_left_half`. `clean` means the original image without any
+additional evaluation transform.
+
+| Output | Contents |
+| --- | --- |
+| `robustness_<split>.json` | Top-1 accuracy (`accuracy`), top-3 accuracy, macro-F1, worst lighting-subset accuracy, and subgroup results |
+| `predictions_<split>.csv` | One prediction per image and condition, with the true label, predicted label, and correctness |
+| `accuracy_vs_illumination_<split>.png` | Accuracy by original lighting subset |
+| `confusion_clean_<split>.png` | Confusion matrix for original images |
+| `learning_curve.png` | ResNet learning curves from the training history |
+
+Use `--split val` to compare all three variants. For error analysis, match the two
+ResNet prediction CSVs by `image_id` and `condition` to compare their predictions
+on the same input.
+
+## 5. Evaluate the selected model on test
+
+The final model was selected using validation results. The reported test results
+use the selected augmented ResNet checkpoint from epoch 10. To reproduce those
+results, download the checkpoint from Section 3 and run:
+
+```powershell
+python evaluate.py --data_dir data/yaleb --model_dir experiments/augmented_shared --restore_file best --split test --device cpu
+```
+
+The test outputs are written to `experiments/augmented_shared`. Use validation
+results for model comparisons and the selected checkpoint for final test reporting.
+
+## Optional checks and experiments
+
+### Synthetic smoke test
+
+Run these commands in a fresh workspace or use unused `data/toy*` folder names:
+
+```powershell
 python make_toy_dataset.py --output_dir data/toy_raw
 python build_dataset.py --data_dir data/toy_raw --output_dir data/toy
+New-Item -ItemType Directory -Path .\data\toy_run
+Copy-Item .\experiments\toy\params.json .\data\toy_run\params.json
 python train.py --data_dir data/toy --model_dir data/toy_run --device cpu
 python evaluate.py --data_dir data/toy --model_dir data/toy_run --split val --device cpu
 python predict.py --image data/toy_raw/yaleB11/yaleB11_P00A-000E+00.pgm --model_dir data/toy_run --device cpu
 ```
 
-Before running the commands, create the folder `data/toy_run` and copy
-`experiments/toy/params.json` into it. The toy configuration runs one epoch
-without downloading pretrained weights. Its images are synthetic squares for
-checking setup. Project experiments use Extended Yale B.
+The toy configuration runs one epoch without downloading pretrained weights. It
+uses synthetic images to check the pipeline. The reported experiments use
+Extended Yale B.
 
-## Prepare Extended Yale B
+### Validation summary and learning-rate sweep
 
-```bash
-python build_dataset.py --output_dir data/yaleb            # downloads via kagglehub (cached)
-python build_dataset.py --data_dir RAW_DIR --output_dir data/yaleb   # or use a local copy
+```powershell
+python synthesize_results.py --parent_dir experiments
+python search_hyperparams.py --parent_dir experiments/learning_rate
 ```
 
-This checks every file (labels from filenames such as `yaleB11_P00A+000E+00.pgm`, sizes,
-unreadable files, duplicates; the 252 `_Ambient` images have no light direction and are skipped)
-and writes `data/yaleb/split_manifest.json`: a reproducible 70/15/15 split stratified by person,
-so every identity appears in train, val and test. Images are not copied.
+The summary collects ResNet checkpoint metrics on original validation images.
+The learning-rate sweep launches additional training runs.
 
-## Compare the models on validation
+## Repository layout
 
-Build the manifest once and pass its folder to every command. If you already
-created `data/yaleb/split_manifest.json`, reuse it. Paths inside this manifest
-point to the raw images on the machine where you built it.
+| File or directory | Purpose |
+| --- | --- |
+| `build_dataset.py` | Acquire or scan images and create the split manifest |
+| `model/data_loader.py` | Load images and apply preprocessing, augmentation, and evaluation transforms |
+| `model/net.py` | Define the ResNet-18 model and 28-class output layer |
+| `pca_baseline.py` | Fit and evaluate PCA, save the fitted model, and generate the PCA learning curve |
+| `train.py` | Train ResNet and save checkpoints and epoch metrics |
+| `evaluate.py` | Evaluate a ResNet checkpoint and export metrics, plots, and predictions |
+| `predict.py` / `predict_pca.py` | Run single-image inference with the saved models |
+| `experiments/*/params.json` | Record run settings, including random seeds |
 
-```bash
-python pca_baseline.py --data_dir data/yaleb --model_dir experiments/pca --split val
-python train.py --data_dir data/yaleb --model_dir experiments/base_model
-python train.py --data_dir data/yaleb --model_dir experiments/augmented
-python evaluate.py --data_dir data/yaleb --model_dir experiments/base_model --split val
-python evaluate.py --data_dir data/yaleb --model_dir experiments/augmented --split val
-```
-
-If you already have a ResNet checkpoint from the same data split, place its
-`best.pth.tar` in the matching experiment directory and use the evaluation
-command directly. To keep an earlier run intact, create a fresh experiment folder
-with a copy of its `params.json` and use that folder as `--model_dir`.
-
-For each variant, open `robustness_val.json` in its experiment folder. ResNet
-also produces `learning_curve.png` from the training history.
-`python synthesize_results.py --parent_dir experiments` summarizes the ResNet
-checkpoint metrics on original validation images.
-
-After selecting the final model using validation, run its evaluation command with
-`--split test`. For single-image ResNet inference, use the run folder containing
-your saved checkpoint:
-
-```bash
-python predict.py --image path/to/held_out_face.pgm --model_dir experiments/augmented --device cpu
-```
-
-`evaluate.py` and `pca_baseline.py` score six fixed conditions (`clean`, `dark`, `bright`,
-`occ_eyes`, `occ_mouth`, `occ_left_half`) and write `robustness_<split>.json` (accuracy overall,
-per lighting subset 1-5, per pose, per person), `accuracy_vs_illumination_<split>.png` and
-`confusion_clean_<split>.png`. Compare `experiments/base_model` with `experiments/augmented`
-to answer the research question.
-
-`python search_hyperparams.py --parent_dir experiments/learning_rate` sweeps the learning rate.
-
-## Where things live
-
-- `model/data_loader.py`: manifest loading, preprocessing, augmentation, robustness conditions.
-- `model/net.py`: ResNet-18 with global average pooling and a 28-way FC layer.
-- `train.py` / `evaluate.py` / `predict.py`: training with validation checkpointing, test evaluation,
-  single-image prediction (saves `<image>.pred.png` with the identity drawn on it).
-- `pca_baseline.py`: eigenfaces + 1-nearest-neighbour.
-- `experiments/*/params.json`: one configuration per run.
+Keep datasets, machine-specific manifests, virtual environments, and large model
+artifacts outside Git.
