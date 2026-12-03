@@ -8,6 +8,10 @@ images. The project asks whether training with randomized brightness and rectang
 erasing improves recognition under difficult lighting or partial occlusion while
 keeping accuracy high on the original images.
 
+**For grading:** Follow Sections 1–3 to run the saved ResNet-18 on a validation
+photo. The commands find the photo automatically. The only manual download is the
+linked ResNet checkpoint. Full training is optional.
+
 ## 1. Set up the environment
 
 Open PowerShell in the repository root and enter the vision folder:
@@ -33,28 +37,20 @@ commands with the path to its Python executable.
 
 ## 2. Prepare Extended Yale B
 
-Download the dataset and generate the split manifest:
+The following command downloads Extended Yale B through KaggleHub or reuses its
+cached copy, then creates a manifest with the local image paths.
 
 ```powershell
-python build_dataset.py --output_dir data/yaleb
+if (-not (Test-Path -LiteralPath '.\data\yaleb\split_manifest.json')) {
+    python build_dataset.py --output_dir data/yaleb --seed 4110
+}
 ```
-
-The script uses KaggleHub to download or reuse a cached copy. If you already have
-the raw dataset, pass its folder instead:
-
-```powershell
-python build_dataset.py --data_dir "C:\path\to\raw_yaleb" --output_dir data/yaleb
-```
-
-Run one of these commands. If `data/yaleb/split_manifest.json` already exists and
-was generated on your machine, reuse it. Its image paths point to your local copy
-of the dataset.
 
 The manifest records a reproducible 70/15/15 image split stratified by identity.
 All 28 identities are represented in training, validation, and test. The reported
 split contains 11,289 training, 2,419 validation, and 2,420 test images.
 
-## 3. Run the demo with saved models
+## 3. Run the demos
 
 ### Select a validation photo
 
@@ -72,8 +68,8 @@ so `$sample` is available for both demos.
 ### Augmented ResNet-18
 
 1. Download the [selected augmented ResNet-18 checkpoint from epoch 10](https://drive.google.com/file/d/1todgteZc9O9VQdLv_T6t_T1YV5lOVwO8/view?usp=sharing).
-2. Save it as `experiments/augmented_shared/best.pth.tar`, beside the run's
-   `params.json`.
+2. Move the downloaded file into `experiments/augmented_shared/` and make sure
+   its filename is `best.pth.tar`. The folder already includes `params.json`.
 3. Run single-image inference and open the annotated result:
 
 ```powershell
@@ -87,24 +83,28 @@ The script saves an annotated `.pred.png` beside the input photo. The displayed
 probability is the model's score for that prediction. Once the photo and checkpoint
 are available locally, inference runs offline without retraining.
 
-### PCA baseline
+### PCA baseline (optional)
 
-Download the fitted PCA baseline from **INSERT PCA MODEL DOWNLOAD LINK HERE** and
-save it as `experiments/pca/pca_model.joblib`. Load the `.joblib` file supplied by
-the project team.
+The command below creates the fitted PCA file on the first run, then predicts
+the identity of the same validation photo. PCA fits on the training split and
+runs on CPU. Later runs reuse the local file.
 
 ```powershell
-python predict_pca.py --image "$($sample.path)" --model experiments/pca/pca_model.joblib
+$pcaRun = '.\data\pca_demo'
+$pcaModel = Join-Path $pcaRun 'pca_model.joblib'
+if (-not (Test-Path -LiteralPath $pcaModel)) {
+    New-Item -ItemType Directory -Force -Path $pcaRun | Out-Null
+    Copy-Item .\experiments\pca\params.json $pcaRun
+    python pca_baseline.py --data_dir data/yaleb --model_dir $pcaRun --split val --save-model
+}
+if (Test-Path -LiteralPath $pcaModel) {
+    python predict_pca.py --image "$($sample.path)" --model $pcaModel
+}
 ```
-
-This prints the identity predicted by the saved PCA transform and
-nearest-neighbour classifier. It runs offline on CPU without fitting again.
-To verify the saved model against the evaluation, compare its prediction with
-`predicted_identity` in the matching `clean` row of
-`experiments/pca/predictions_val.csv` if you have generated that file.
 
 ## 4. Reproduce the validation experiments
 
+This section is for reproducing the reported experiments. For single-photo inference, use Section 3.
 Use the same `data/yaleb/split_manifest.json` for PCA and both ResNet variants.
 
 ### Fit PCA and evaluate on validation
